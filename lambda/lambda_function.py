@@ -1,72 +1,17 @@
-# -*- coding: utf-8 -*-
-
-# This sample demonstrates handling intents from an Alexa skill using the Alexa Skills Kit SDK for Python.
-# Please visit https://alexa.design/cookbook for additional examples on implementing slots, dialog management,
-# session persistence, api calls, and more.
-# This sample is built using the handler classes approach in skill builder.
-import logging
-import ask_sdk_core.utils as ask_utils
-import requests
-import json
 import os
-from dotenv import load_dotenv
+from google import genai
 from ask_sdk_core.skill_builder import SkillBuilder
-from ask_sdk_core.dispatch_components import AbstractRequestHandler
-from ask_sdk_core.dispatch_components import AbstractExceptionHandler
-from ask_sdk_core.handler_input import HandlerInput
+from ask_sdk_core.dispatch_components import AbstractRequestHandler, AbstractExceptionHandler
+from ask_sdk_core.utils import is_request_type, is_intent_name
 
-from ask_sdk_model import Response
-
-load_dotenv()
-logger = logging.getLogger(__name__)
-logger.setLevel(logging.INFO)
-
-
-GOOGLE_API_KEY = os.getenv('GOOGLE_API_KEY')
-# API endpoint URL
-url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-pro-preview:generateContent?key={}".format(GOOGLE_API_KEY)
-# Headers for the request
-headers = {
-    'Content-Type': 'application/json',
-}
-# Data (payload) to be sent in the POST request
-data = {
-    "contents": [{
-        "role":"user",
-        "parts": [{
-            "text": ""
-        }]
-    }]
-}
+client = genai.Client(api_key=os.environ.get("GOOGLE_API_KEY"))
 
 class LaunchRequestHandler(AbstractRequestHandler):
-    """Handler for Skill Launch."""
     def can_handle(self, handler_input):
-        # type: (HandlerInput) -> bool
-
-        return ask_utils.is_request_type("LaunchRequest")(handler_input)
+        return is_request_type("LaunchRequest")(handler_input)
 
     def handle(self, handler_input):
-        # type: (HandlerInput) -> Response
-        data["contents"][0]["parts"][0]["text"] = "Hello! Respond in English clearly and do not be verbose. OK?"
-        response = requests.post(url, json=data, headers=headers)
-        if response.status_code == 200:
-            response_data = response.json()
-            text = (response_data.get("candidates", [{}])[0]
-                .get("content", {})
-                .get("parts", [{}])[0]
-                .get("text", "Text not found"))
-            speak_output = "Hello, I'm your Gemini Chat Bot. " + text + " How can I help you?"
-            response_text = {
-                "role": "model",
-                "parts": [{
-                    "text": text
-                }]
-            }
-            data["contents"].append(response_text)
-        else:
-            speak_output = "Request error"
-            
+        speak_output = "Ciao! Sono Gemini. Cosa vuoi chiedermi?"
         return (
             handler_input.response_builder
                 .speak(speak_output)
@@ -74,96 +19,53 @@ class LaunchRequestHandler(AbstractRequestHandler):
                 .response
         )
 
-
 class ChatIntentHandler(AbstractRequestHandler):
-    """Handler for Chat Intent."""
     def can_handle(self, handler_input):
-        # type: (HandlerInput) -> bool
-        return ask_utils.is_intent_name("ChatIntent")(handler_input)
+        return is_intent_name("ChatIntent")(handler_input)
 
     def handle(self, handler_input):
-        # type: (HandlerInput) -> Response
-        query = handler_input.request_envelope.request.intent.slots["query"].value
-        query_text = {
-                "role": "user",
-                "parts": [{
-                    "text": query
-                }]
-            }
-        data["contents"].append(query_text)
-        response = requests.post(url, json=data, headers=headers)
-        if response.status_code == 200:
-            response_data = response.json()
-            text = (response_data.get("candidates", [{}])[0]
-                .get("content", {})
-                .get("parts", [{}])[0]
-                .get("text", "Text not found"))
-            speak_output = text
-            response_text = {
-                "role": "model",
-                "parts": [{
-                    "text": text
-                }]
-            }
-            data["contents"].append(response_text)
-        else:
-            speak_output = "I did not receive a response to your request"
+        slots = handler_input.request_envelope.request.intent.slots
+        query = slots["query"].value if slots and "query" in slots and slots["query"].value else None
+
+        if not query:
+            speak_output = "Non ho capito la domanda, puoi ripeterla?"
+            return handler_input.response_builder.speak(speak_output).ask(speak_output).response
+
+        try:
+            response = client.models.generate_content(
+                model="gemini-2.5-flash",
+                contents=f"Rispondi in italiano in modo chiaro, naturale e conciso (massimo 3 frasi) per un assistente vocale: {query}"
+            )
+            speak_output = response.text
+        except Exception as e:
+            print("Errore Gemini:", e)
+            speak_output = "Si è verificato un problema nel contattare Gemini."
 
         return (
             handler_input.response_builder
                 .speak(speak_output)
-                .ask("Any other questions?")
+                .ask("Vuoi chiedermi qualcos'altro?")
                 .response
         )
-
 
 class CancelOrStopIntentHandler(AbstractRequestHandler):
-    """Single handler for Cancel and Stop Intent."""
     def can_handle(self, handler_input):
-        # type: (HandlerInput) -> bool
-        return (ask_utils.is_intent_name("AMAZON.CancelIntent")(handler_input) or
-                ask_utils.is_intent_name("AMAZON.StopIntent")(handler_input))
+        return (is_intent_name("AMAZON.CancelIntent")(handler_input) or
+                is_intent_name("AMAZON.StopIntent")(handler_input))
 
     def handle(self, handler_input):
-        # type: (HandlerInput) -> Response
-        speak_output = "Goodbye!"
-
-        return (
-            handler_input.response_builder
-                .speak(speak_output)
-                .response
-        )
-
+        return handler_input.response_builder.speak("A presto!").response
 
 class CatchAllExceptionHandler(AbstractExceptionHandler):
-    """Generic error handling to capture any syntax or routing errors. If you receive an error
-    stating the request handler chain is not found, you have not implemented a handler for
-    the intent being invoked or included it in the skill builder below.
-    """
     def can_handle(self, handler_input, exception):
-        # type: (HandlerInput, Exception) -> bool
         return True
 
     def handle(self, handler_input, exception):
-        # type: (HandlerInput, Exception) -> Response
-        logger.error(exception, exc_info=True)
-
-        speak_output = "Sorry, I had trouble doing what you asked. Please try again."
-
-        return (
-            handler_input.response_builder
-                .speak(speak_output)
-                .ask(speak_output)
-                .response
-        )
-
-# The SkillBuilder object acts as the entry point for your skill, routing all request and response
-# payloads to the handlers above. Make sure any new handlers or interceptors you've
-# defined are included below. The order matters - they're processed top to bottom.
-
+        print("Errore Alexa:", exception)
+        speak_output = "Scusa, ho avuto un errore tecnico. Riprova."
+        return handler_input.response_builder.speak(speak_output).ask(speak_output).response
 
 sb = SkillBuilder()
-
 sb.add_request_handler(LaunchRequestHandler())
 sb.add_request_handler(ChatIntentHandler())
 sb.add_request_handler(CancelOrStopIntentHandler())
